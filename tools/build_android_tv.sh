@@ -57,6 +57,9 @@ export GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$keys/tv-release.p12
 export GODOT_ANDROID_KEYSTORE_RELEASE_USER=release
 GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$(cat "$keys/tv-release.pass")
 export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD
+# Exports with save sync contain the token. Do not publish them.
+trap 'rm -f "$root/cloud_saves.json"' EXIT
+tools/cloud_saves_config.sh
 rm -f "$out"
 "$godot" --headless --path . --export-release "Android TV" "$out" 2>&1 | tee build/android/export-tv.log
 if [[ ! -f $out ]] || grep -q 'SCRIPT ERROR' build/android/export-tv.log; then

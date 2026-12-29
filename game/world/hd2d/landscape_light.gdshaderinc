@@ -7,6 +7,8 @@ uniform float seconds;
 uniform bool overworld;
 // 按 HdLighting.Mood 区分室内、洞窟与露天地面。
 uniform int mood;
+// 分批缓存的光照不随镜头变化，暗角和空气光留到投影时处理。
+uniform bool map_space = false;
 
 #include "res://game/world/hd2d/light_noise.gdshaderinc"
 
@@ -143,9 +145,9 @@ void light_surface(vec2 st, vec2 p, vec3 src, int surface, float height, out vec
 		direct -= 0.70 * shade * cloud_strength;
 	}
 	vec2 edge = st - 0.5;
-	float vignette = 1.0 - 0.78 * dot(edge, edge);
+	float vignette = map_space ? 1.0 : 1.0 - 0.78 * dot(edge, edge);
 	albedo = color * sun * vignette;
 	// 用地图坐标固定光隙，镜头跟随时明暗不随屏幕纹理漂移。
-	float air = interior ? 0.0 : (0.012 + 0.041 * gap) * pow(max(0.0, 1.0 - st.y), 2.0);
+	float air = interior || map_space ? 0.0 : (0.012 + 0.041 * gap) * pow(max(0.0, 1.0 - st.y), 2.0);
 	emission = (bloom + vec3(1.0, 0.70, 0.40) * air) * direct;
 }

@@ -185,6 +185,10 @@ func _ready() -> void:
 		start_village_preview()
 	else:
 		saves = SaveStore.new("user://Records")
+		cloud = CloudSaves.from_config(GameRecords.record_directory(self))
+		if cloud != null:
+			add_child(cloud)
+			cloud.sync(true)
 		GameOpening.enter_main_menu(self)
 	InputBindings.apply_saved()
 	touch_controls.refresh_controls()
@@ -1260,6 +1264,7 @@ var title_clock = null                        # TitleClock（惰性 new）
 
 var record_store = null                       # RecordStore
 var record_backing: SaveStore = null
+var cloud: CloudSaves = null                  # 没有同步设置时为 null
 var records_generation: int = 0
 
 var record_officer_generation: int = 0

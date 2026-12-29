@@ -41,6 +41,9 @@ var _blocks: Dictionary[Vector2i, int] = {}
 var _resolved: Dictionary[Vector2i, Vector2i] = {}
 var backdrop: StitchedMap
 var _detail := 1
+## 投影用的镜头原点。分批光照时地形相机固定在铺图区域的左上角，与镜头不同。
+var _view_origin := Vector2.ZERO
+var _held := false
 var world_view: WorldView = null
 var database: RomDatabase = null
 var art: RomArt = null
@@ -111,6 +114,8 @@ func setup(world_view_: WorldView, source: StitchedMap = null) -> void:
 		_detail = StitchedMap.DETAIL
 		viewport.size = Vector2i(_canvas_width, VIEW_HEIGHT) * _detail
 		camera.zoom = Vector2.ONE * _detail
+		if GameDisplay.cached_light:
+			camera.zoom = Vector2.ONE
 		# 坐标由四倍视口对齐，不能提前把走路进度舍入到整格原图像素。
 		viewport.snap_2d_transforms_to_pixel = false
 		$Display.scale = Vector2.ONE / _detail
@@ -122,7 +127,7 @@ func setup(world_view_: WorldView, source: StitchedMap = null) -> void:
 		actors_root.reparent(hd_field.canvas, false)
 		actors_root.show()
 		# 子视口先于父视口绘制，保证移动的首帧就按本帧底图照明，快照也只需一次绘制。
-		viewport.reparent(hd_field.canvas.light_map, false)
+		viewport.reparent(hd_field.canvas.map_host(), false)
 		hd_field.bind_ground(viewport.get_texture())
 		# 快照与实时地图各用自己的相位，过门时互不影响。
 		if backdrop != null and not art.prefer_true_color:
@@ -194,7 +199,8 @@ func render(state, visual_x: float, visual_y: float, clock: float,
 	var ui_scale := GameDisplay.apply_canvas_layout(self, canvas_width, true)
 	var padding := GameDisplay.art_padding(canvas_width, ui_scale)
 	var extent := Vector2i(canvas_width, VIEW_HEIGHT) + padding * 2
-	var resized := viewport.size != extent * _detail
+	var cached := hd_field != null and hd_field.canvas.cache != null and backdrop != null
+	var resized := not cached and viewport.size != extent * _detail
 	if resized:
 		viewport.size = extent * _detail
 	$Display.position = -Vector2(padding)
@@ -207,25 +213,41 @@ func render(state, visual_x: float, visual_y: float, clock: float,
 	if hd_field != null and backdrop != null:
 		hd_field.aim(state.place, world_view.navigation.category(state.place), extent)
 		origin.y -= hd_field.projection.lift
+	_view_origin = origin
 	var first_x := floori(origin.x / float(TILE_PIXELS))
 	var first_y := floori(origin.y / float(TILE_PIXELS))
 	var columns := ceili(extent.x / float(TILE_PIXELS)) + 1
 	var rows := ceili(extent.y / float(TILE_PIXELS)) + 2
-	var moved := camera.position != origin
+	var moved := not cached and camera.position != origin
 	if moved:
 		camera.position = origin
 
 	var previous_key := _map_key
 	var previous_phase := _water_phase
-	_render_tiles(state, first_x, first_y, columns, rows, int(clock * 60.0), fill_uncovered)
+	# 分批光照每轮共用一个水帧，避免上下几段的水纹错开。
+	var light_clock := hd_field.canvas.cache.tick(clock) if cached else clock
+	_render_tiles(state, first_x, first_y, columns, rows, int(light_clock * 60.0), fill_uncovered)
+	# 换格时先铺图块，下一帧再更新高度图和光照。区域外沿留有一整格，画面不会露出空缺。
+	var hold := cached and not _held and hd_field.can_hold(_map_area, _map_key)
+	if cached and not hold and (_held or viewport.size != _map_area.size * TILE_PIXELS
+			or camera.position != Vector2(_map_area.position * TILE_PIXELS)):
+		# 底图只保留原图分辨率，覆盖整个铺图区域，走动时不必重画。
+		viewport.size = _map_area.size * TILE_PIXELS
+		camera.position = _map_area.position * TILE_PIXELS
+		camera.force_update_scroll()
+		moved = true
+	_held = hold
 	_render_actors(state, visual_x, visual_y, step_progress, canvas_width, draw_actors, poses, ui_scale)
 	if hd_field != null and backdrop != null:
 		# 只有底图可以复用。云影、波光、演员和粒子由独立的画布逐帧合成。
 		var new_water := previous_phase != _water_phase and not _water_cells.is_empty()
-		if _native_active and (moved or resized or previous_key != _map_key or new_water):
+		if hold:
+			moved = false
+		elif _native_active and (moved or resized or previous_key != _map_key or new_water):
 			viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-		hd_field.sync_tiles(_water_cells, _blocks, _map_area, _map_key, backdrop, state, map_layer)
-		hd_field.present(viewport.size, origin, actor_pool, clock, scale.x)
+		if not hold:
+			hd_field.sync_tiles(_water_cells, _blocks, _map_area, _map_key, backdrop, state, map_layer)
+		hd_field.present(extent * _detail, origin, actor_pool, clock, scale.x)
 		$Display.scale = Vector2.ONE / (scale.x * GameDisplay.field_quality)
 
 
@@ -562,7 +584,7 @@ func _render_actors(state, visual_x: float, visual_y: float, step_progress: floa
 		# 16×16 的精灵以中心定位，人物不需要先减去再加回相机偏移。
 		var pos := (draw.world_position * _detail).round() / _detail
 		if projection != null:
-			projection.pose(sprite, pos + Vector2(8, 8), camera.position, scale.x)
+			projection.pose(sprite, pos + Vector2(8, 8), _view_origin, scale.x)
 		else:
 			sprite.position = pos + Vector2(8, 8)
 			sprite.scale = Vector2.ONE

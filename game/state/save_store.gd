@@ -59,6 +59,12 @@ func try_load(slot: int) -> Array:
 	return [true, state, ""]
 
 
+## 读取云端取回的内容，无效时返回 null。
+static func decode(bytes: PackedByteArray):
+	var state = _deserialize(bytes.get_string_from_utf8())
+	return state if state != null and state.validate() else null
+
+
 static func _deserialize(text: String):
 	var parsed: Variant = JSON.parse_string(text)
 	if not (parsed is Dictionary) or not _valid_fields(parsed):

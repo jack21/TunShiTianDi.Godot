@@ -20,3 +20,6 @@ GameplaySettings.json
 
 # Installed by tools/build_android_tv.sh
 /android/
+
+# Save sync token, written by tools/cloud_saves_config.sh
+/cloud_saves.json

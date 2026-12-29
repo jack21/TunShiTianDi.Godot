@@ -561,6 +561,7 @@ class FakeApp extends RefCounted:
 
 	var record_store = null
 	var record_backing = null
+	var cloud = null
 	var records_active: bool = false
 	var records_generation: int = 0
 	var input_menu = null

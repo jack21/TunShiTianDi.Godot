@@ -6,14 +6,17 @@ render_mode unshaded;
 #include "res://game/world/hd2d/sunbeams.gdshaderinc"
 
 uniform float snow = 0.0;
+// 分批缓存光照时，同一轮各行共用一个时刻。
+uniform float held_seconds = -1.0;
 
 void fragment() {
+	float clock = held_seconds < 0.0 ? TIME : held_seconds;
 	vec3 color, glow;
-	battle_light(UV, TIME, color, glow);
+	battle_light(UV, clock, color, glow);
 	vec3 sun = terrain == 7 ? vec3(0.262, 0.422, 0.74) : vec3(1.08, 0.83, 0.58);
 	float row = UV.y * span.y * 16.0 - horizon;
 	// 光束主要落在远景，淡出后保留地面云影。
-	glow += sunbeams(UV, span.x / span.y, TIME, terrain == 3) * (1.0 - 0.84 * smoothstep(0.0, 12.0, row));
+	glow += sunbeams(UV, span.x / span.y, clock, terrain == 3) * (1.0 - 0.84 * smoothstep(0.0, 12.0, row));
 	float face = mix(0.62, 0.777, smoothstep(-2.0, 5.0, row));
 	float slope = smoothstep(0.0, 1.0, UV.y);
 	float haze = (1.0 - smoothstep(-horizon, 1.0, row));

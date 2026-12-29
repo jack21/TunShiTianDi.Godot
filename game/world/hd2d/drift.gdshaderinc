@@ -10,6 +10,9 @@ const int BREEZE = 6;
 const int EMBERS = 7;
 const int CAVERN = 8;
 uniform sampler2D field_light : hint_default_white, filter_linear, repeat_disable;
+// 光照改存环形贴图时，从镜头原点换算到贴图位置。
+uniform bool light_wraps = false;
+uniform vec2 light_origin;
 uniform int kind;
 uniform vec2 extent;
 uniform vec2 origin;
@@ -18,6 +21,12 @@ uniform float seconds = -1.0;
 uniform bool battle;
 
 varying flat vec4 tint;
+
+vec3 light_at(vec2 pixel) {
+	vec2 size = vec2(textureSize(field_light, 0));
+	vec2 uv = light_wraps ? fract((pixel + light_origin) / size) : (pixel + fract(origin)) / size;
+	return textureLod(field_light, uv, 0.0).rgb;
+}
 varying flat float turn;
 varying flat float wisp;
 
@@ -67,7 +76,7 @@ void vertex() {
 			vec2 start = mod(seed * extent - origin, extent);
 			pos = start + vec2(age * (7.0 + 11.0 * layer) + gust, -age * (25.0 + 33.0 * layer));
 			// 取已有的地面光照图，不在城河和地图外侧点火。
-			vec3 ground = textureLod(field_light, (start + fract(origin)) / vec2(textureSize(field_light, 0)), 0.0).rgb;
+			vec3 ground = light_at(start);
 			heat *= smoothstep(0.04, 0.17, ground.r) * (1.0 - smoothstep(0.03, 0.16, ground.b - ground.r));
 			wisp = 1.0;
 			size = vec2(4.4 + layer * 2.3, 5.3 + layer * 3.0);
@@ -80,8 +89,7 @@ void vertex() {
 		size = vec2(2.6 + 2.2 * layer);
 		tint = vec4(0.46, 0.75, 1.18, (0.26 + 0.43 * pulse) * (0.72 + 0.28 * layer));
 		if (!battle) {
-			vec2 uv = (mod(pos, extent) + fract(origin)) / vec2(textureSize(field_light, 0));
-			vec3 light = textureLod(field_light, uv, 0.0).rgb;
+			vec3 light = light_at(mod(pos, extent));
 			float warmth = smoothstep(0.02, 0.19, light.r - light.b);
 			tint.rgb = mix(tint.rgb, vec3(1.5, 0.79, 0.24), warmth);
 			tint.a *= smoothstep(0.025, 0.18, max(light.b, light.r));

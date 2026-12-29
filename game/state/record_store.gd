@@ -175,6 +175,10 @@ func _init(legacy_store) -> void:
 	_legacy = SaveStore.new(_directory) # Freeze a relative caller path once.
 
 
+func record_path(slot: int) -> String:
+	return _legacy.path_for(slot)
+
+
 func metadata_path_for(slot: int) -> String:
 	if not _require_legacy_slot(slot):
 		return ""
@@ -302,6 +306,26 @@ func try_save(state, slot: int, allow_overwrite: bool = true) -> Array:
 	var verify := func() -> bool:
 		return read_slot(slot).kind == RecordRules.RecordSlotKind.STARTED
 	return mutate("save-started", [slot], check, action, verify)
+
+
+## 写入云端取回的进度。取得锁后再确认本机档位没有变动，旧进度留在事务目录。
+func try_import(slot: int, bytes: PackedByteArray, unchanged: Callable) -> Array:
+	if not RecordRules.is_ui_slot(slot):
+		return [false, "存档位置无效。"]
+	var check := func() -> String:
+		var error := _scan_journals().slot_error(slot)
+		if error.is_empty() and not unchanged.call():
+			return "本机存档已有变动，没有覆盖。"
+		return error
+	var action := func(tx) -> bool:
+		if not _write_live(_legacy.path_for(slot), bytes, tx):
+			return false
+		if FileAccess.file_exists(metadata_path_for(slot)):
+			return _archive(metadata_path_for(slot), tx, "removed")
+		return true
+	var verify := func() -> bool:
+		return read_slot(slot).kind == RecordRules.RecordSlotKind.STARTED
+	return mutate("import", [slot], check, action, verify)
 
 
 func _scan_journals() -> RecoveryScan:

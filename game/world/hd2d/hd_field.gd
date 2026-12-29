@@ -4,6 +4,7 @@ extends SubViewport
 const TILE := 16.0
 ## 前景图集的前四排各容纳两张动态图集，下面的格序和固定地表完全相同。
 const STATIC_ROW := 4 * 16
+const BLIT_SHADER := preload("res://game/world/hd2d/canvas_blit.gdshader")
 const CLOUD_NOISE := preload("res://game/battle/cloud_noise.tres")
 
 @onready var canvas: CanvasTerrain = $Stage
@@ -23,12 +24,21 @@ var _animated_light := true
 var _light_origin := Vector2.INF
 var _ground_size := Vector2i.ZERO
 var _output_scale := float(StitchedMap.DETAIL)
+var _whole_light := true
+var _cell_mask: Image
+var _mask_area := Rect2i()
+var _new_relief := true
 
 
 func attach_display(display: Sprite2D) -> void:
 	display.texture = get_texture()
 	display.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	display.material = focus
+	if GameDisplay.cached_light:
+		# 不做景深时直接放大，保持像素边缘。
+		display.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		display.material = ShaderMaterial.new()
+		display.material.shader = BLIT_SHADER
 
 
 func bind_ground(texture: Texture2D) -> void:
@@ -47,6 +57,12 @@ static func overlay_coords(source: int, uv: Vector2i) -> Vector2i:
 	return Vector2i((source % 2) * 16, (source / 2) * 16) + uv
 
 
+## 同一地点只移动一格时，可以晚一帧换到新的区域。
+func can_hold(area: Rect2i, key: Array) -> bool:
+	return key == _map_key and area != _map_area and area.size == _map_area.size \
+			and area.grow(-1).intersection(_map_area) == area.grow(-1)
+
+
 func sync_tiles(cells: Dictionary[Vector2i, Vector3i], blocks: Dictionary[Vector2i, int],
 		area: Rect2i, key: Array, terrain: StitchedMap, state: GameState, overlay: TileMapLayer) -> void:
 	if area == _map_area and key == _map_key:
@@ -54,6 +70,8 @@ func sync_tiles(cells: Dictionary[Vector2i, Vector3i], blocks: Dictionary[Vector
 	var shared := _map_area.intersection(area) if key == _map_key else Rect2i()
 	_map_area = area
 	_map_key = key
+	_new_relief = true
+	_whole_light = _whole_light or not shared.has_area()
 	var layout := terrain.layout_for(state.place)
 	if layout == null or layout.pages.is_empty():
 		atmosphere.clear()
@@ -70,7 +88,12 @@ func sync_tiles(cells: Dictionary[Vector2i, Vector3i], blocks: Dictionary[Vector
 	lighting.configure(layout, _base, area, blocks, landscape)
 	var cell := Vector2i(state.x, ViewportRules.encoded_tile_y_to_continuous_tile_y(state.y))
 	atmosphere.field(layout, blocks, cell, lighting.mood)
-	landscape.set_shader_parameter("beam_strength", atmosphere.beam_strength())
+	if canvas.cache != null:
+		canvas.beams.visible = atmosphere.beam_strength() > 0.0
+		canvas.beams.material.set_shader_parameter("beam_strength", atmosphere.beam_strength())
+		landscape.set_shader_parameter("beam_strength", 0.0)
+	else:
+		landscape.set_shader_parameter("beam_strength", atmosphere.beam_strength())
 	# 大地图和城镇（含楼桑村）共用日照。雪越密，地面接收到的直射光越少。
 	var sunlight := 0.0
 	if layout.category in [0, 5]:
@@ -92,12 +115,27 @@ func _sync_layers(cells: Dictionary[Vector2i, Vector3i], area: Rect2i, shared: R
 	canvas.begin_tiles(area, shared)
 	for strip in WorldScene._outside_strips(area, shared):
 		_sync_strip(strip, terrain, overlay)
-	var pixels := PackedByteArray()
-	pixels.resize(extent.x * extent.y)
-	for cell in cells:
-		var index := cell - area.position * 2
-		pixels[index.y * extent.x + index.x] = 255 if cells[cell].z > 0 else 128
-	var mask := Image.create_from_data(extent.x, extent.y, false, Image.FORMAT_R8, pixels)
+	var mask: Image
+	if canvas.cache != null and shared.has_area() and _cell_mask != null and _cell_mask.get_size() == extent:
+		# 只查新露出的水格，其余整块平移。
+		mask = Image.create_empty(extent.x, extent.y, false, Image.FORMAT_R8)
+		mask.blit_rect(_cell_mask, Rect2i((shared.position - _mask_area.position) * 2, shared.size * 2),
+				(shared.position - area.position) * 2)
+		for strip in WorldScene._outside_strips(area, shared):
+			for y in range(strip.position.y * 2, strip.end.y * 2):
+				for x in range(strip.position.x * 2, strip.end.x * 2):
+					var cell := Vector2i(x, y)
+					if cells.has(cell):
+						mask.set_pixelv(cell - area.position * 2, Color8(255 if cells[cell].z > 0 else 128, 0, 0))
+	else:
+		var pixels := PackedByteArray()
+		pixels.resize(extent.x * extent.y)
+		for cell in cells:
+			var index := cell - area.position * 2
+			pixels[index.y * extent.x + index.x] = 255 if cells[cell].z > 0 else 128
+		mask = Image.create_from_data(extent.x, extent.y, false, Image.FORMAT_R8, pixels)
+	_cell_mask = mask
+	_mask_area = area
 	if _map_cells == null or _map_cells.get_size() != Vector2(extent):
 		_map_cells = ImageTexture.create_from_image(mask)
 		landscape.set_shader_parameter("map_cells", _map_cells)
@@ -159,6 +197,11 @@ func actor_snapshot(place: int, camera: HdProjection, origin: Vector2, clock: fl
 
 func present(dimensions: Vector2i, origin: Vector2, actors: Array[FieldActor], clock: float,
 		output_scale: float) -> void:
+	if canvas.cache != null:
+		_present_cached(dimensions, origin, clock, output_scale)
+		atmosphere.scroll(origin, clock)
+		canvas.present(origin, _base, actors, clock)
+		return
 	if _light_origin != origin or _ground_size != dimensions or _output_scale != output_scale:
 		_light_origin = origin
 		frame_ground(dimensions, true, output_scale)
@@ -173,6 +216,30 @@ func present(dimensions: Vector2i, origin: Vector2, actors: Array[FieldActor], c
 		landscape.set_shader_parameter("seconds", clock)
 	atmosphere.scroll(origin, clock)
 	canvas.present(origin, _base, actors, clock)
+
+
+## 光照覆盖整个铺图区域，镜头只在投影时移动。换格补边，其余像素分批更新。
+func _present_cached(dimensions: Vector2i, origin: Vector2, clock: float, output_scale: float) -> void:
+	frame_ground(dimensions, true, output_scale)
+	var corner := Vector2(_map_area.position)
+	var local := origin / TILE - corner
+	landscape.set_shader_parameter("map_space", true)
+	landscape.set_shader_parameter("span", Vector2(_map_area.size))
+	landscape.set_shader_parameter("origin", corner - _base)
+	landscape.set_shader_parameter("cell_origin", corner - _base)
+	landscape.set_shader_parameter("seconds", canvas.cache.clock)
+	if _new_relief:
+		canvas.update_fill(local.x * TILE + dimensions.x * 0.5 / StitchedMap.DETAIL)
+		canvas.set_air(0.0 if lighting.mood >= HdLighting.Mood.HOME and lighting.mood <= HdLighting.Mood.CELL else 0.026)
+	canvas.update_light(landscape, _whole_light)
+	_new_relief = false
+	_whole_light = false
+	atmosphere.particles.set_shader_parameter("field_light", canvas.cache.front.get_texture())
+	atmosphere.particles.set_shader_parameter("light_wraps", true)
+	atmosphere.particles.set_shader_parameter("light_origin", origin)
+	if canvas.beams.visible:
+		canvas.beams.material.set_shader_parameter("seconds", clock)
+		canvas.beams.material.set_shader_parameter("beam_offset", (origin.x - origin.y * 0.55) * StitchedMap.DETAIL / dimensions.y)
 
 
 ## 底图、光照、遮挡仍使用地图坐标。合成人物时直接落在屏幕像素上，

@@ -12,6 +12,8 @@ const WINDOWED_HEIGHT: int = 960
 static var television := _on_television()
 ## 电视芯片的填充率低。地形和人物先按一半分辨率合成再放大，文字和菜单仍按屏幕像素绘制。
 static var field_quality := 0.5 if television else 1.0
+## 地面光照分批计算并缓存，投影改用网格绘制。须在创建场景之前设置。
+static var cached_light := television
 ## 前后景虚焦每个像素要采样十三次，电视上关闭。
 static var depth_blur := not television
 ## 桌面可用 -- --touch-controls 在独立窗口预览手机布局。

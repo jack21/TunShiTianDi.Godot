@@ -117,7 +117,7 @@ static func _dialog(app, message: String, back: Callable, action: String = "", a
 		panel.title = previous.title
 		panel.slots = previous.slots
 		panel.focus_slot = previous.focus_slot if previous.focus_slot > 0 else previous.selection + 1
-	panel.question = "\n".join(FieldTextLayout.wrap_chinese(message, 18))
+	panel.question = _question(message)
 	if accept.is_valid():
 		panel.entries.append(MenuEntry.new(action, accept))
 		panel.entries.append(MenuEntry.new("取消", back))
@@ -139,6 +139,15 @@ static func show_load(app, preferred: int = 0) -> void:
 		back = GameMenus.show_commands.bind(app, GameMenus.FieldCommand.LOAD)
 		if not _recover(app, back):
 			return
+	# 从菜单进来时先取回另一台的进度。选档途中返回列表不必重来。
+	if preferred <= 0 and _cloud(app) != null:
+		_sync_before_load(app, func(): _load_slots(app, 0, back), back)
+	else:
+		_load_slots(app, preferred, back)
+
+
+static func _load_slots(app, preferred: int, back: Callable) -> void:
+	var from_title: bool = app.records_active
 	var choose := func(slot: int, kind: int) -> void:
 		if not from_title:
 			# 行军中只允许恢复已有进度，旧版空白记录不能触发新游戏。
@@ -153,6 +162,92 @@ static func show_load(app, preferred: int = 0) -> void:
 			app.active_slot = slot
 			start_original_record_new_game(app)
 	_slots(app, "读取存档", preferred, choose, back)
+
+
+## 测试和试玩会换掉存档目录，这时不能碰云端。
+static func _cloud(app) -> CloudSaves:
+	return app.cloud if app.cloud != null and app.cloud.records == record_directory(app) else null
+
+
+static func _push_changes(app) -> void:
+	if _cloud(app) != null:
+		_cloud(app).sync(false)
+
+
+static func _is_showing(app, panel) -> bool:
+	return app.mode == ScreenMode.MENU and app.menu == panel
+
+
+static func _question(message: String) -> String:
+	return "\n".join(FieldTextLayout.wrap_chinese(message, 18))
+
+
+## 等待时可以跳过。连不上云端就用本机的进度，不挡住游戏。
+static func _sync_before_load(app, next: Callable, back: Callable) -> void:
+	_dialog(app, "正在同步云端进度…", back, "跳过", next)
+	var panel: RecordPanel = app.menu
+	panel.selection = 0
+	var status: CloudSaves.Status = await _cloud(app).sync(true)
+	if not _is_showing(app, panel):
+		return
+	match status:
+		CloudSaves.Status.OFFLINE:
+			_dialog(app, "暂时连不上云端，\n先显示本机的进度。", next)
+		CloudSaves.Status.DENIED:
+			_dialog(app, "云端授权无效，需要重新设置。\n先显示本机的进度。", next)
+		_:
+			_choose_version(app, next)
+
+
+## 两边都有新进度时逐档询问，按返回就留到下次再决定。
+static func _choose_version(app, next: Callable) -> void:
+	var cloud := _cloud(app)
+	if cloud == null or cloud.conflicts.is_empty():
+		next.call()
+		return
+	var slot: int = cloud.conflicts.keys().min()
+	var info := record_directory(app).get_slot(slot)
+	var other = cloud.conflicts[slot].state
+	var describe := func(state, stamp: int) -> String:
+		return "%s 等级 %d" % [RecordPanel.local_date(stamp).right(11), state.level]
+	var pick := func(use_cloud: bool) -> void:
+		_dialog(app, "正在备份另一份进度…", next)
+		var panel = app.menu
+		var done: bool = await cloud.resolve(slot, use_cloud)
+		if not _is_showing(app, panel):
+			return
+		if done:
+			_choose_version(app, next)
+		else:
+			_dialog(app, "没有完成，两份进度都还在。\n下次读取存档时再选。", next)
+	var message := "存档 %d 两边都有新进度\n本机：%s\n云端：%s" % [slot, describe.call(info.state, info.saved_at),
+			describe.call(other, other.saved_at_unix)]
+	_dialog(app, message, next, "用本机的", pick.bind(false))
+	var panel: RecordPanel = app.menu
+	panel.question = message # 日期多为半角字符，每行都放得下，不必再折行。
+	panel.entries[1] = MenuEntry.new("用云端的", func() -> void:
+		if _is_showing(app, panel):
+			pick.call(true))
+	panel.selection = 1 if other.saved_at_unix > info.saved_at else 0
+
+
+## 成功提示停留时显示上传结果，玩家看到后再换到另一台。
+static func _upload(app, message: String, slot: int) -> void:
+	var cloud := _cloud(app)
+	if cloud == null:
+		return
+	cloud.imported.erase(slot)
+	var panel: RecordPanel = app.menu
+	panel.question = _question(message + "\n正在上传云端…")
+	var status: CloudSaves.Status = await cloud.sync(false)
+	var note := "已同步到云端。"
+	if cloud.conflicts.has(slot):
+		note = "云端另有新进度，\n下次读取存档时选择。"
+	elif status == CloudSaves.Status.OFFLINE:
+		note = "暂时连不上云端，稍后自动上传。"
+	elif status == CloudSaves.Status.DENIED:
+		note = "云端授权无效，没有上传。"
+	panel.question = _question(message + "\n" + note)
 
 
 static func open_save(app, back: Callable, completed: Callable) -> void:
@@ -190,8 +285,13 @@ static func _save_slots(app, preferred: int, back: Callable, completed: Callable
 			if cleared:
 				message = "通关记录已保存至存档 %d。\n读档后，去洛阳东北角找林克斯。" % slot
 			_dialog(app, message, completed)
+			_upload(app, message, slot)
 		if kind == Kind.STARTED:
-			_dialog(app, "是否覆盖存档 %d？" % slot, retry, "覆盖", save)
+			var cloud := _cloud(app)
+			var question := "是否覆盖存档 %d？" % slot
+			if cloud != null and cloud.imported.has(slot):
+				question = "存档 %d 是另一边的新进度，\n还没读取过。是否覆盖？" % slot
+			_dialog(app, question, retry, "覆盖", save)
 		else:
 			save.call()
 	_slots(app, "保存通关记录" if cleared else "保存进度", preferred, choose, back, listing)
@@ -205,6 +305,7 @@ static func _delete(app, preferred: int = 0) -> void:
 		var remove := func() -> void:
 			var result: Array = record_directory(app).try_delete_confirmed(slot)
 			if result[0]:
+				_push_changes(app)
 				show_original_records_main(app)
 			else:
 				record_storage_error(app, result[1], retry)
@@ -232,6 +333,7 @@ static func _copy_target(app, source: int) -> void:
 		var result: Array = record_directory(app).try_copy(source, slot)
 		if result[0]:
 			app.audio_player.effect(SoundRules.effect(SoundRules.SoundCue.RECORD_SAVED))
+			_push_changes(app)
 			show_original_records_main(app)
 		else:
 			record_storage_error(app, result[1], back)

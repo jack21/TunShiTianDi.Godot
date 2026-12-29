@@ -8,6 +8,19 @@ const DETAIL := StitchedMap.DETAIL
 const TILE := 16
 const LENS_SHADER := preload("res://game/world/hd2d/canvas_projection.gdshader")
 const ACTOR_SHADER := preload("res://game/world/hd2d/canvas_actor.gdshader")
+## 分批光照使用的网格。地面只做一次透视，立面按底边由远到近叠放。
+const FLOOR_SHADER := preload("res://game/world/hd2d/canvas_floor.gdshader")
+const CARD_SHADER := preload("res://game/world/hd2d/canvas_card.gdshader")
+const FILL_SHADER := preload("res://game/world/hd2d/canvas_fill.gdshader")
+const BEAM_SHADER := preload("res://game/world/hd2d/canvas_beams.gdshader")
+var cache: CanvasLightCache
+var beams: MeshInstance2D
+var _floor: MeshInstance2D
+var _cards: MeshInstance2D
+var _fill: SubViewport
+var _fill_material: ShaderMaterial
+var _feet: Dictionary[Vector2i, int] = {}
+var _grid_size := Vector2.ZERO
 var surface_material := ShaderMaterial.new()
 var actor_material := ShaderMaterial.new()
 var _projection_key := Vector4i.ZERO
@@ -37,10 +50,133 @@ func _ready() -> void:
 	actor_material.shader = ACTOR_SHADER
 	lit_surface.texture = light_map.get_texture()
 	lit_surface.scale = Vector2.ONE * DETAIL
+	if GameDisplay.cached_light:
+		cache = CanvasLightCache.new(light_map)
+
+
+## 地形视口必须先于光照图绘制。
+func map_host() -> SubViewport:
+	return cache.back if cache != null else light_map
+
+
+func _mesh_layer(shader: Shader) -> MeshInstance2D:
+	var node := MeshInstance2D.new()
+	node.material = ShaderMaterial.new()
+	node.material.shader = shader
+	node.scale = Vector2.ONE * DETAIL
+	add_child(node)
+	move_child(node, lit_surface.get_index() + 1)
+	return node
+
+
+func _build_layers() -> void:
+	beams = _mesh_layer(BEAM_SHADER)
+	_cards = _mesh_layer(CARD_SHADER)
+	_floor = _mesh_layer(FLOOR_SHADER)
+	lit_surface.hide()
+	_fill = SubViewport.new()
+	_fill.name = "GroundFill"
+	_fill.disable_3d = true
+	_fill.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(_fill)
+	var paint := ColorRect.new()
+	_fill_material = ShaderMaterial.new()
+	_fill_material.shader = FILL_SHADER
+	paint.material = _fill_material
+	_fill.add_child(paint)
+	_floor.material.set_shader_parameter("ground_fill", _fill.get_texture())
+
+
+## 顶点上的明暗和光束需要足够密的网格，地面坐标本身在任意网格上都精确。
+func _build_grid(extent: Vector2) -> void:
+	_grid_size = extent
+	var columns := 80
+	var rows := 24
+	var points := PackedVector2Array()
+	var indices := PackedInt32Array()
+	for y in rows + 1:
+		for x in columns + 1:
+			points.append(extent * Vector2(float(x) / columns, float(y) / rows))
+	for y in rows:
+		for x in columns:
+			var i := y * (columns + 1) + x
+			indices.append_array([i, i + 1, i + columns + 1, i + 1, i + columns + 2, i + columns + 1])
+	var data := []
+	data.resize(Mesh.ARRAY_MAX)
+	data[Mesh.ARRAY_VERTEX] = points
+	data[Mesh.ARRAY_INDEX] = indices
+	var grid := ArrayMesh.new()
+	grid.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data)
+	_floor.mesh = grid
+	beams.mesh = grid
+
+
+## 换格后重建。同一格可能有几段立面，分属不同底边，由片元按高度图裁切。
+func _build_cards() -> void:
+	var queue: Array[Vector4i] = []
+	for cell in _feet:
+		var mask := _feet[cell]
+		var local := cell - _area.position
+		var rows := 1
+		while mask >> rows:
+			if mask >> rows & 1:
+				queue.append(Vector4i(local.y + rows, local.y, local.x, 0))
+			rows += 1
+	queue.sort()
+	var points := PackedVector2Array()
+	var feet := PackedVector2Array()
+	var indices := PackedInt32Array()
+	points.resize(queue.size() * 4)
+	feet.resize(queue.size() * 4)
+	indices.resize(queue.size() * 6)
+	for n in queue.size():
+		var card := queue[n]
+		var at := Vector2(card.z, card.y) * TILE
+		var i := n * 4
+		points[i] = at
+		points[i + 1] = at + Vector2(TILE, 0)
+		points[i + 2] = at + Vector2(TILE, TILE)
+		points[i + 3] = at + Vector2(0, TILE)
+		var foot := Vector2(card.x * TILE, 0)
+		feet[i] = foot
+		feet[i + 1] = foot
+		feet[i + 2] = foot
+		feet[i + 3] = foot
+		var j := n * 6
+		indices[j] = i
+		indices[j + 1] = i + 1
+		indices[j + 2] = i + 2
+		indices[j + 3] = i
+		indices[j + 4] = i + 2
+		indices[j + 5] = i + 3
+	if points.is_empty():
+		_cards.mesh = null
+		return
+	var data := []
+	data.resize(Mesh.ARRAY_MAX)
+	data[Mesh.ARRAY_VERTEX] = points
+	data[Mesh.ARRAY_TEX_UV] = feet
+	data[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data)
+	mesh.custom_aabb = AABB(Vector3(-4096, -4096, -1), Vector3(8192, 8192, 2))
+	_cards.mesh = mesh
+
+
+## 地图光照的分批更新，全图像素坐标不随房间基准变化。
+func update_light(material: ShaderMaterial, whole: bool) -> void:
+	var pixels := _area.size * TILE
+	cache.update(material, pixels, _area.position * TILE, Vector2(pixels + Vector2i.ONE), whole)
+	var shift := cache.shift(_area.position * TILE)
+	for layer in [_floor, _cards]:
+		layer.material.set_shader_parameter("light_cache", cache.front.get_texture())
+		layer.material.set_shader_parameter("area_shift", shift)
 
 
 ## 地面明暗、水纹和云层在原画像素中心计算。多留一行一列覆盖非整数镜头的边界。
 func size_ground(dimensions: Vector2i, moving_camera: bool) -> void:
+	if cache != null:
+		return
 	var pixels := dimensions / DETAIL
 	if moving_camera:
 		pixels += Vector2i.ONE
@@ -64,6 +200,16 @@ func prepare_lens(projection: HdProjection, place: int, category: int,
 		projection.apply_to(material)
 	for material: ShaderMaterial in [surface_material, actor_material, contact_material]:
 		material.set_shader_parameter("card_rows", 0 if lit_surface.material == null else rows)
+	if cache != null:
+		if _floor == null:
+			_build_layers()
+		if _grid_size != projection.extent:
+			_build_grid(projection.extent)
+		for layer in [_floor, _cards]:
+			projection.apply_to(layer.material)
+			layer.material.set_shader_parameter("card_rows", 0 if projection.lens == HdProjection.FLAT else rows)
+		beams.material.set_shader_parameter("view_size", projection.extent)
+		_cards.visible = projection.lens != HdProjection.FLAT
 	petals.material.set_shader_parameter("detail", float(DETAIL))
 	focus.set_shader_parameter("perspective", projection.lens.z / HdProjection.TOWN.z)
 
@@ -95,10 +241,19 @@ func begin_tiles(area: Rect2i, shared: Rect2i) -> void:
 		var src := Rect2i((shared.position - _area.position) * TILE, shared.size * TILE)
 		_relief.blit_rect(old, src, (shared.position - area.position) * TILE)
 	_area = area
+	if cache != null:
+		if not shared.has_area():
+			_feet.clear()
+		else:
+			for cell: Vector2i in _feet.keys():
+				if not shared.has_point(cell):
+					_feet.erase(cell)
 
 
 func set_tile(cell: Vector2i, uv: Vector2i) -> void:
 	_tiles[cell] = uv
+	if cache != null:
+		_feet.erase(cell)
 
 
 func build_relief(layout: PlaceTerrain, blocks: Dictionary[Vector2i, int], base: Vector2,
@@ -109,6 +264,8 @@ func build_relief(layout: PlaceTerrain, blocks: Dictionary[Vector2i, int], base:
 			if _town.has(cell):
 				var dest := (cell - _area.position) * TILE
 				_relief.blit_rect_mask(_town[cell], _mask(_tiles[cell]), Rect2i(0, 0, TILE, TILE), dest)
+				if cache != null:
+					_feet[cell] = _town[cell].get_meta(&"feet", 0)
 	else:
 		HdTerrain.build(layout, blocks, _tiles, base, _paint_strip)
 	if _height_map == null or _height_map.get_size() != Vector2(_area.size * TILE):
@@ -120,8 +277,16 @@ func build_relief(layout: PlaceTerrain, blocks: Dictionary[Vector2i, int], base:
 		contact_material.set_shader_parameter("relief", _height_map)
 		contact_material.set_shader_parameter("detail", float(DETAIL))
 		contact_material.set_shader_parameter("clip_to_ground", true)
+		if cache != null:
+			for layer in [_floor, _cards]:
+				layer.material.set_shader_parameter("relief", _height_map)
+			_fill_material.set_shader_parameter("relief", _height_map)
+			_fill.size = _area.size * TILE
+			(_fill.get_child(0) as ColorRect).size = _fill.size
 	else:
 		_height_map.update(_relief)
+	if cache != null:
+		_build_cards()
 
 
 func _mask(uv: Vector2i) -> Image:
@@ -158,7 +323,10 @@ func _paint_strip(kind: int, bounds: Rect2, north: float, south: float,
 				if not _town.has(tile):
 					_town[tile] = Image.create_empty(TILE, TILE, false, Image.FORMAT_RGBA8)
 				_town[tile].fill_rect(src, ink)
+				_town[tile].set_meta(&"feet", int(_town[tile].get_meta(&"feet", 0)) | (1 << rows))
 			elif _tiles.has(tile):
+				if cache != null and rows > 0:
+					_feet[tile] = _feet.get(tile, 0) | (1 << rows)
 				_relief.blit_rect_mask(_stamp, _mask(_tiles[tile]), src, dest.position - _area.position * TILE)
 
 
@@ -185,6 +353,9 @@ func bind_actors(ink: ShaderMaterial, origin: Vector2, base: Vector2, clock: flo
 func present(origin: Vector2, base: Vector2, actors: Array[FieldActor], clock: float) -> void:
 	var sample_origin := origin - Vector2(_area.position * TILE)
 	contact_material.set_shader_parameter("ground_origin", sample_origin)
+	if cache != null:
+		_floor.material.set_shader_parameter("ground_origin", sample_origin)
+		_cards.material.set_shader_parameter("ground_origin", sample_origin)
 	if lit_surface.material != null:
 		lit_surface.position = Vector2.ZERO
 		surface_material.set_shader_parameter("ground_origin", sample_origin)
@@ -225,6 +396,17 @@ func contact(index: int, point: Vector2, fallen: bool, factor := 1.0, opacity :=
 	if node.size != extent:
 		node.size = extent
 	node.show()
+
+
+func set_air(amount: float) -> void:
+	for layer in [_floor, _cards]:
+		layer.material.set_shader_parameter("air_light", amount)
+
+
+## 换格时重算一次露出地面的取色位置，方向以当时的镜头中线为准。
+func update_fill(middle: float) -> void:
+	_fill_material.set_shader_parameter("middle", middle)
+	_fill.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func hide_unused(count: int) -> void:
