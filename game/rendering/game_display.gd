@@ -8,13 +8,26 @@ const LOGICAL_HEIGHT := 240
 const WINDOWED_WIDTH: int = 1024
 const WINDOWED_HEIGHT: int = 960
 
+## 安卓电视没有触屏，沿用桌面排版，用遥控器或手柄操作。须先于 touch_enabled 初始化。
+static var television := _on_television()
+## 电视芯片的填充率低。地形和人物先按一半分辨率合成再放大，文字和菜单仍按屏幕像素绘制。
+static var field_quality := 0.5 if television else 1.0
+## 前后景虚焦每个像素要采样十三次，电视上关闭。
+static var depth_blur := not television
 ## 桌面可用 -- --touch-controls 在独立窗口预览手机布局。
-static var touch_enabled := OS.has_feature("android") or "--touch-controls" in OS.get_cmdline_user_args()
+static var touch_enabled := OS.has_feature("android") and not television or "--touch-controls" in OS.get_cmdline_user_args()
 ## 安全区和移动端帧率限制与虚拟按键的显示开关相互独立。
 static var safe_margin := Vector2i.ZERO
 static var touch_hud_width := 0
 ## 按方向盘的基础尺寸保留行内留白，放大触控键不会改变菜单排版。
 static var touch_pad_right := -LOGICAL_WIDTH
+
+
+static func _on_television() -> bool:
+	if not OS.has_feature("android") or not Engine.has_singleton("AndroidRuntime"):
+		return false
+	var activity = Engine.get_singleton("AndroidRuntime").getActivity()
+	return activity != null and bool(activity.getPackageManager().hasSystemFeature("android.software.leanback"))
 
 
 ## 让系统在当前显示器上切换全屏，保留桌面分辨率。
@@ -26,7 +39,7 @@ static func apply_default_fullscreen() -> void:
 
 ## 嵌入运行时由编辑器管理窗口。
 static func can_toggle_fullscreen() -> bool:
-	return not touch_enabled and not Engine.is_editor_hint() and not Engine.is_embedded_in_editor() \
+	return not touch_enabled and not television and not Engine.is_editor_hint() and not Engine.is_embedded_in_editor() \
 			and DisplayServer.get_name() != "headless"
 
 

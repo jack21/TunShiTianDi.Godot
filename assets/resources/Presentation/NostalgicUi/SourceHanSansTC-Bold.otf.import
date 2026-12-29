@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://b3vku83ajwtna"
-path="res://.godot/imported/tstd_serif.otf-4685adefc28ebce4692c3ce6ecf6cfa0.fontdata"
+uid="uid://ds7g0erfh4yua"
+path="res://.godot/imported/SourceHanSansTC-Bold.otf-2aeba93502ba9a81cb9f66af58bdd1a9.fontdata"
 
 [deps]
 
-source_file="res://assets/ui/tstd_serif.otf"
-dest_files=["res://.godot/imported/tstd_serif.otf-4685adefc28ebce4692c3ce6ecf6cfa0.fontdata"]
+source_file="res://assets/resources/Presentation/NostalgicUi/SourceHanSansTC-Bold.otf"
+dest_files=["res://.godot/imported/SourceHanSansTC-Bold.otf-2aeba93502ba9a81cb9f66af58bdd1a9.fontdata"]
 
 [params]
 

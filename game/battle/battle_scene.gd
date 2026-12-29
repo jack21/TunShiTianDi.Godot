@@ -77,7 +77,7 @@ func show_panorama(kind: int, panorama: Texture2D, width: int, pad: Vector2i, or
 	terrain_image.position = Vector2(width * 0.5 - (width * 0.5 + pad.x) * art_factor, 0)
 	if GameDisplay.touch_enabled:
 		terrain_image.position.y = 120.0 - (120.0 + pad.y) * art_factor
-	terrain_image.scale = Vector2.ONE * (art_factor / StitchedMap.DETAIL)
+	terrain_image.scale = Vector2.ONE * (art_factor / (StitchedMap.DETAIL * GameDisplay.field_quality))
 	terrain_image.show()
 	battlefield.show_ground(kind, panorama, Vector2i(width, GameDisplay.LOGICAL_HEIGHT) + pad * 2, snowfall)
 

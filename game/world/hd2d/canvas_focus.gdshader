@@ -8,6 +8,7 @@ uniform vec2 map_offset;
 uniform float horizon = 0.0;
 uniform float perspective = 0.0;
 uniform float blur_scale = 1.0;
+uniform bool blur_enabled = true;
 
 varying vec4 tint;
 void vertex() {
@@ -16,6 +17,10 @@ void vertex() {
 
 // 在地形和人物合成之后做上下缘虚焦。文字、战斗指令和触摸键在本层之外绘制。
 void fragment() {
+	if (!blur_enabled) {
+		ivec2 last = textureSize(TEXTURE, 0) - 1;
+		COLOR = texelFetch(TEXTURE, clamp(ivec2(UV / TEXTURE_PIXEL_SIZE), ivec2(0), last), 0) * tint;
+	} else {
 	// 原镜头每向南一格靠近 0.882，每升高一格靠近 4/3。景深按这个距离变化。
 	float depth = (UV.y - 0.5) * span.y * 0.88192;
 	bool battle = horizon > 0.0;
@@ -56,4 +61,5 @@ void fragment() {
 		center = mix(center, blur, blend);
 	}
 	COLOR = center * tint;
+	}
 }

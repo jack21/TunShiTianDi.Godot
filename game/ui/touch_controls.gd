@@ -60,8 +60,9 @@ func _ready() -> void:
 		arrow.position = _pad.size * 0.5 - arrow.pivot_offset
 	for key in _keys:
 		key.modulate = IDLE_COLOR
-	if GameDisplay.touch_enabled:
+	if GameDisplay.touch_enabled or GameDisplay.television:
 		get_tree().quit_on_go_back = false
+	if GameDisplay.touch_enabled:
 		get_window().size_changed.connect(_layout)
 		Input.joy_connection_changed.connect(_on_joy_connection_changed)
 		if menu_panel != null:

@@ -28,7 +28,7 @@ Set-Content -LiteralPath $launcher -Encoding Ascii -Value @(
 )
 # Keep local screenshots, saves and old exports out of the published archive.
 $relativeFiles = @('README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD_PARTY.md',
-    'licenses/Godot-LICENSE.txt', 'licenses/Godot-COPYRIGHT.txt', 'licenses/SourceHanSerif-OFL.txt',
+    'licenses/Godot-LICENSE.txt', 'licenses/Godot-COPYRIGHT.txt', 'licenses/SourceHanSans-OFL.txt',
     'licenses/OpenCC-LICENSE.txt',
     'docs/screens/village.png', 'docs/screens/world.png', 'docs/screens/battle.png',
     'tools/BUILD_ANDROID.md')

@@ -62,7 +62,7 @@ EOF
     # 说明文档与许可随包分发，和 Windows 版保持一致；存档、截图和旧产物不进包。
     docs=(
         README.md CHANGELOG.md LICENSE THIRD_PARTY.md
-        licenses/Godot-LICENSE.txt licenses/Godot-COPYRIGHT.txt licenses/SourceHanSerif-OFL.txt
+        licenses/Godot-LICENSE.txt licenses/Godot-COPYRIGHT.txt licenses/SourceHanSans-OFL.txt
         licenses/OpenCC-LICENSE.txt
         docs/screens/village.png docs/screens/world.png docs/screens/battle.png
         tools/BUILD_LINUX.md tools/BUILD_ANDROID.md

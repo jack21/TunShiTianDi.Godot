@@ -17,3 +17,6 @@ __pycache__/
 .env.*
 journey-*.json
 GameplaySettings.json
+
+# Installed by tools/build_android_tv.sh
+/android/

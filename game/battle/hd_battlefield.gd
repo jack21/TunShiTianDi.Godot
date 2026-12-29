@@ -35,7 +35,7 @@ func show_ground(kind: int, panorama: Texture2D, dimensions: Vector2i, snowfall 
 			sunlight *= 0.65
 		landscape.set_shader_parameter("cloud_strength", sunlight)
 	var pixels := dimensions * StitchedMap.DETAIL
-	if terrain == kind and pixels == size:
+	if terrain == kind and pixels == _ground_size:
 		return
 	terrain = kind
 	frame_ground(pixels, false)

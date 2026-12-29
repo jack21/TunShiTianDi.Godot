@@ -226,7 +226,7 @@ func render(state, visual_x: float, visual_y: float, clock: float,
 			viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 		hd_field.sync_tiles(_water_cells, _blocks, _map_area, _map_key, backdrop, state, map_layer)
 		hd_field.present(viewport.size, origin, actor_pool, clock, scale.x)
-		$Display.scale = Vector2.ONE / scale.x
+		$Display.scale = Vector2.ONE / (scale.x * GameDisplay.field_quality)
 
 
 func _render_tiles(state, first_x: int, first_y: int, columns: int, rows: int, frame: int, fill_uncovered: bool) -> void:

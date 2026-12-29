@@ -232,7 +232,7 @@ func _sync_field_refresh() -> void:
 	_field_refresh_active = mode == ScreenMode.WORLD
 	_reset_walk_clock()
 	var limit := 60
-	if _field_refresh_active and not GameDisplay.touch_enabled and DisplayServer.get_name() != "headless":
+	if _field_refresh_active and not GameDisplay.touch_enabled and not GameDisplay.television and DisplayServer.get_name() != "headless":
 		limit = maxi(limit, roundi(DisplayServer.screen_get_refresh_rate(get_window().current_screen)))
 	Engine.max_fps = limit
 

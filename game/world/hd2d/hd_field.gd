@@ -183,10 +183,11 @@ func frame_ground(dimensions: Vector2i, moving_camera := true,
 		return
 	_ground_size = dimensions
 	_output_scale = output_scale
-	var ratio := output_scale / StitchedMap.DETAIL
+	var ratio := output_scale / StitchedMap.DETAIL * GameDisplay.field_quality
 	size = Vector2i((Vector2(dimensions) * ratio).round()).max(Vector2i.ONE)
 	canvas_transform = Transform2D.IDENTITY.scaled(Vector2.ONE * ratio)
 	focus.set_shader_parameter("blur_scale", ratio)
+	focus.set_shader_parameter("blur_enabled", GameDisplay.depth_blur)
 	canvas.size_ground(dimensions, moving_camera)
 	atmosphere.resize(dimensions / StitchedMap.DETAIL)
 	var span := Vector2(dimensions) / (StitchedMap.DETAIL * TILE)

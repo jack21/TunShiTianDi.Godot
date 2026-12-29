@@ -15,7 +15,7 @@ class SettingsData extends RefCounted:
 	var skip_random_encounters: bool = false
 	var no_food_consumption: bool = false
 	var walk_through_walls: bool = false
-	var pixel_font: bool = true
+	var pixel_font: bool = false
 	var portrait_style := PortraitStyle.DEFAULT
 	var language := GameplaySettings.default_language()
 	var crt_filter: bool = false

@@ -20,7 +20,7 @@ const BATTLE_HP_HEIGHT: int = 8
 const BATTLE_TARGET_SIZE: int = 16
 const MENU_CURSOR_HEIGHT: int = 7
 const DISABLED_CURSOR := Color("777777")
-const FONT: FontFile = preload("res://assets/ui/tstd_serif.otf")
+const FONT: FontFile = preload("res://assets/ui/tstd_sans.otf")
 static var right_cursor: Texture2D
 static var left_cursor: Texture2D
 static var battle_hp_slices: Dictionary[Vector4i, Texture2D] = {}
