@@ -4,7 +4,7 @@ extends SceneTree
 
 const CASES := "res://tests/fixtures/zh_hant_cases.json"
 const FONTS := ["res://assets/ui/pixel/grid_8.otf", "res://assets/ui/pixel/grid_10.otf",
-	"res://assets/ui/pixel/grid_12.otf", "res://assets/ui/tstd_serif.otf"]
+	"res://assets/ui/pixel/grid_12.otf", "res://assets/ui/tstd_sans.otf"]
 
 var _fails := 0
 

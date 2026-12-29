@@ -360,7 +360,7 @@ func _run() -> void:
 	_write_text(GameplaySettings.settings_path, '{"skipRandomEncounters":false,"goldMultiplier":4,"experienceMultiplier":null,"pixelFont":{}}')
 	GameplaySettings.settings = null
 	_eq(GameplaySettings.experience_multiplier(), 1, "无效经验倍率使用默认值")
-	_check(GameplaySettings.pixel_font(), "异常开关沿用默认值")
+	_check(not GameplaySettings.pixel_font(), "异常开关沿用默认值")
 	_eq(GameplaySettings.gold_multiplier(), 4, "旧设置保留倍率")
 	_check(not GameplaySettings.SettingsData.new().input_memory, "新配置默认关闭按键记忆")
 	_check(not GameplaySettings.input_memory(), "旧配置没有按键记忆字段时默认关闭")
@@ -378,7 +378,7 @@ func _run() -> void:
 	_check(not AudioServer.is_bus_mute(0), "提高音量解除静音")
 	_eq(GameplaySettings.no_food_consumption(), false, "旧设置默认消耗兵粮")
 	_eq(GameplaySettings.walk_through_walls(), false, "旧设置默认不可穿墙")
-	_check(GameplaySettings.pixel_font(), "缺少字体选项时默认使用像素字体")
+	_check(not GameplaySettings.pixel_font(), "缺少字体选项时默认使用思源黑体")
 	_check(not GameplaySettings.SettingsData.new().crt_filter, "新配置默认关闭 CRT 滤镜")
 	_check(not GameplaySettings.crt_filter(), "旧设置缺少 CRT 选项时默认关闭")
 	_check(GameplaySettings.SettingsData.new().hd2d_perspective, "新配置默认开启 HD-2D 透视")

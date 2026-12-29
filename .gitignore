@@ -17,3 +17,9 @@ __pycache__/
 .env.*
 journey-*.json
 GameplaySettings.json
+
+# Installed by tools/build_android_tv.sh
+/android/
+
+# Written by tools/cloud_saves_config.sh, contains an access token
+/cloud_saves.json

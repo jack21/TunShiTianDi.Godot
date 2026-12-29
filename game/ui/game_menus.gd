@@ -777,6 +777,8 @@ static func load_record(app, slot: int) -> void:
 	NostalgicOfficer.restore_party_caps(app.state, app.database)
 	GameProgression.recalculate_strategy_capacity(app)
 	app.active_slot = slot
+	if app.cloud != null:
+		app.cloud.imported.erase(slot)
 	app.campaign = CampaignRuntime.new(app.database)
 	app.starting_house_music = false
 	if not app.state.has_saved_position:
