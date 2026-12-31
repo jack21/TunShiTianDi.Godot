@@ -67,6 +67,7 @@ func _check(cond: bool, label: String) -> void:
 func _device(folder: String) -> CloudSaves:
 	var cloud := CloudSaves.new(RecordStore.new(SaveStore.new(ROOT.path_join(folder))), "me/saves")
 	cloud.transport = repo.request
+	cloud.autos.device = folder
 	root.add_child(cloud)
 	return cloud
 
@@ -117,6 +118,9 @@ func _initialize() -> void:
 	await _deleting()
 	await _damaged()
 	await _overlapping()
+	await process_frame
+	await _automatic()
+	await _automatic_clash()
 	await process_frame # 刚由信号唤醒，下一帧才能释放节点。
 	for cloud in [tv, mac]:
 		cloud.free()
@@ -253,6 +257,113 @@ func _overlapping() -> void:
 	_save(tv, 2, 6, 1500)
 	var status: int = await tv.sync(true)
 	_check(status == S.CONFLICT and repo.files.has("journey-2.json"), "一个档位冲突不影响其他档位")
+
+
+func _auto(cloud: CloudSaves, gold: int, when: int, played := 0.0) -> void:
+	var state := GameState.new_game(true)
+	state.gold = gold
+	var data := SaveStore._to_dict(state)
+	data["savedAtUnix"] = when
+	data["playSeconds"] = played
+	assert(cloud.autos.write(data))
+
+
+func _autos(cloud: CloudSaves) -> Array:
+	return cloud.autos.entries().map(func(entry): return [entry.label, entry.info.state.gold])
+
+
+## 两台各写自己的一格，互相只读。
+func _automatic() -> void:
+	await _reset()
+	_auto(tv, 10, 1000)
+	repo.calls.clear()
+	await tv.push_autos()
+	_check(repo.calls == ["%d auto-tv.json" % HTTPClient.METHOD_PUT], "自动存档第一个请求就是上传，不先取清单")
+	_auto(mac, 20, 2000)
+	_check(await mac.sync(false) == S.SYNCED and _autos(mac) == [["Mac自动", 20]], "游戏进行中不取回别台的自动存档")
+	_check(await mac.sync(true) == S.SYNCED and _autos(mac) == [["Mac自动", 20], ["电视自动", 10]], "读档页列出两台的自动存档，新的在前")
+	_auto(tv, 11, 3000)
+	_check(await tv.sync(true) == S.SYNCED and tv.conflicts.is_empty(), "两台都有新进度时不询问")
+	await mac.sync(true)
+	_check(_autos(tv) == [["电视自动", 11], ["Mac自动", 20]] and _autos(mac) == _autos(tv), "两台看到相同的内容")
+	_check(_backups().is_empty(), "正常往来不产生备份")
+	var count := repo.writes
+	mac.free()
+	mac = _device("mac")
+	await mac.push_autos()
+	await mac.sync(true)
+	_check(repo.writes == count, "没有新进度时不写云端，重开后仍记得版本")
+	# 改玩别的进度，原本那份移到备份格，也传到另一台。
+	_auto(tv, 12, 4000, 700.0)
+	_auto(tv, 1, 5000, 0.0)
+	await tv.push_autos()
+	await mac.sync(true)
+	_check(_autos(mac) == [["电视自动", 1], ["电视备份", 12], ["Mac自动", 20]], "新游戏不会盖掉原本的自动存档")
+	_auto(tv, 2, 6000, 30.0)
+	_check(["电视备份", 12] in _autos(tv), "备份格留着较久的旅程")
+	# 三个档位和自动存档各走各的。
+	_save(tv, 1, 77, 7000)
+	await tv.sync(false)
+	await mac.sync(true)
+	_check(_gold(mac, 1) == 77 and ["电视自动", 2] in _autos(mac), "手动存档时一并补传")
+
+
+func _automatic_clash() -> void:
+	await _reset()
+	_auto(tv, 10, 1000)
+	await tv.push_autos()
+	var second := _device("tv2")
+	second.autos.device = "tv"
+	_auto(second, 20, 2000)
+	await second.push_autos()
+	_check(SaveStore.decode(repo.files["auto-tv.json"]).gold == 20 and _backup_gold() == [10], "同一种设备有两台时，先备份再写")
+	await tv.sync(true)
+	_check(_autos(tv) == [["电视自动", 20]], "没有新进度的那台改用云端的")
+	second.free()
+	# 断网、授权失效和重试。
+	_auto(tv, 30, 3000)
+	repo.forced = -1
+	await tv.push_autos()
+	_check(not tv._retry.is_stopped(), "断网时稍后重试")
+	repo.forced = 0
+	await tv.sync(false)
+	_check(SaveStore.decode(repo.files["auto-tv.json"]).gold == 30 and tv._retry.is_stopped(), "恢复后补传")
+	_save(tv, 1, 5, 3500)
+	repo.forced = -1
+	await tv.sync(false)
+	repo.forced = 0
+	_auto(tv, 31, 3600)
+	await tv.push_autos()
+	_check(not tv._retry.is_stopped() and not repo.files.has("journey-1.json"), "自动存档传完后，三个档位仍会重试")
+	# 清单慢半拍时不倒退，也不误删。
+	await tv.sync(false)
+	await mac.sync(true)
+	var old := repo.listing()
+	_auto(tv, 32, 4000)
+	await tv.push_autos()
+	await mac.sync(true)
+	repo.stale_listing = old
+	await mac.sync(true)
+	await tv.sync(true)
+	_check(_autos(tv) == [["电视自动", 32]] and _autos(mac) == [["电视自动", 32]], "清单慢半拍时不倒退")
+	repo.stale_listing = null
+	# 正在同步时要求上传，同一轮带上。
+	repo.delay = self
+	_save(tv, 2, 6, 4500)
+	tv.sync(false)
+	_auto(tv, 33, 5000)
+	tv.push_autos()
+	await tv.finished
+	_check(SaveStore.decode(repo.files["auto-tv.json"]).gold == 33 and repo.files.has("journey-2.json"), "同步途中再次自动存档，也会上传")
+	repo.delay = null
+	# 坏档。
+	repo.files["auto-mac.json"] = "{}broken".to_utf8_buffer()
+	_check(await tv.sync(true) == S.SYNCED and _autos(tv) == [["电视自动", 33]], "别台的坏档不取回")
+	_auto(tv, 34, 6000)
+	SaveFiles.write_bytes(tv.autos.path_of("auto-tv.json"), PackedByteArray())
+	_check(_autos(tv) == [["电视自动", 33]], "断电写坏时改读上一份")
+	await tv.sync(false)
+	_check(SaveStore.decode(repo.files["auto-tv.json"]).gold == 33, "写坏的内容不上传")
 
 
 func _purge(path: String) -> void:

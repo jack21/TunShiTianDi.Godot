@@ -758,8 +758,21 @@ static func load_record(app, slot: int) -> void:
 	if not result[0]:
 		GameRecords.record_storage_error(app, result[2], func(): GameRecords.show_load(app, slot))
 		return
+	_resume(app, result[1], slot)
+	if app.cloud != null:
+		app.cloud.imported.erase(slot)
+
+
+static func load_auto_record(app, entry: AutoRecords.Entry) -> void:
+	var slot: int = app.auto_save.files.slot_of(entry.name)
+	_resume(app, entry.info.state, slot if RecordRules.is_ui_slot(slot) else app.active_slot)
+
+
+static func _resume(app, restored: GameState, slot: int) -> void:
+	# 行军中改读别的进度时，先留住眼前这一份。
+	if app.auto_save != null and not app.records_active:
+		app.auto_save.save_now(true)
 	# 只在玩家确认并读档成功时换种子，浏览、复制和存档校验都沿用文件原值。
-	var restored: GameState = result[1]
 	restored.random_seed = RandomRules.fresh_seed(restored.random_seed,
 			app.state.random_seed if app.state != null else 0)
 	GameSpecialBattles.cancel_special_battle(app)
@@ -777,8 +790,6 @@ static func load_record(app, slot: int) -> void:
 	NostalgicOfficer.restore_party_caps(app.state, app.database)
 	GameProgression.recalculate_strategy_capacity(app)
 	app.active_slot = slot
-	if app.cloud != null:
-		app.cloud.imported.erase(slot)
 	app.campaign = CampaignRuntime.new(app.database)
 	app.starting_house_music = false
 	if not app.state.has_saved_position:

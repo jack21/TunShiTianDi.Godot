@@ -189,6 +189,10 @@ func _ready() -> void:
 		if cloud != null:
 			add_child(cloud)
 			cloud.sync(true)
+		# 从编辑器或测试启动时不写玩家的存档目录。
+		if OS.has_feature("template"):
+			auto_save = AutoSave.new(self)
+			add_child(auto_save)
 		GameOpening.enter_main_menu(self)
 	InputBindings.apply_saved()
 	touch_controls.refresh_controls()
@@ -451,6 +455,8 @@ func advance_world_movement(ticks: int) -> void:
 			var landing := Vector3i(state.x, state.y, state.place)
 			on_step_completed()
 			if mode == ScreenMode.WORLD:
+				if auto_save != null:
+					auto_save.check()
 				# 低帧率时同一帧会补走多个 tick。剩余输入属于原地图，留到下一帧再采样。
 				if landing != Vector3i(state.x, state.y, state.place):
 					_last_walk_delta = 0.0
@@ -1265,6 +1271,7 @@ var title_clock = null                        # TitleClock（惰性 new）
 var record_store = null                       # RecordStore
 var record_backing: SaveStore = null
 var cloud: CloudSaves = null                  # 没有同步设置时为 null
+var auto_save: AutoSave = null                # 只在安装包里启用
 var records_generation: int = 0
 
 var record_officer_generation: int = 0

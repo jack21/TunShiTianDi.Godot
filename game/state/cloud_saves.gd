@@ -1,5 +1,6 @@
 ## 三个档位与 GitHub 私有仓库同步。没有 cloud_saves.json 时整个功能关闭。
 ## 每个档位记住上次同步的版本。只有一边变动时直接同步，两边都变动时交给玩家选择。
+## 自动存档每台各写一份，不会冲突，见 AutoRecords。
 class_name CloudSaves
 extends Node
 
@@ -25,6 +26,7 @@ class Conflict extends RefCounted:
 signal finished(status: Status)
 
 var records: RecordStore
+var autos: AutoRecords
 ## (method: int, path: String, body: String) -> [HTTP 状态码, PackedByteArray]。自检换成内存仓库。
 var transport: Callable = _github
 var conflicts: Dictionary[int, Conflict] = {}
@@ -34,6 +36,7 @@ var imported: Dictionary[int, bool] = {}
 var _repository := ""
 var _token := ""
 var _base: Dictionary[int, String] = {}
+var _auto_base: Dictionary[String, String] = {}
 var _busy := false
 var _again := false
 var _importing := false
@@ -54,6 +57,7 @@ static func from_config(store: RecordStore, path := CONFIG) -> CloudSaves:
 
 func _init(store: RecordStore, repository: String, token := "") -> void:
 	records = store
+	autos = AutoRecords.new(store.directory_path)
 	_repository = repository
 	_token = token
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -71,8 +75,13 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_RESUMED and _retry != null and not _retry.is_stopped():
 		_retry.stop()
 		sync(false)
-	elif what == NOTIFICATION_WM_CLOSE_REQUEST and _busy and not _quitting:
-		# 刚存完就关闭窗口时，稍等上传完成。
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
+		quit_when_done()
+
+
+## 刚存完就关闭窗口时，稍等上传完成。
+func quit_when_done() -> void:
+	if _busy and not _quitting:
 		_quitting = true
 		get_tree().create_timer(QUIT_GRACE).timeout.connect(get_tree().quit)
 
@@ -84,6 +93,38 @@ func sync(importing: bool) -> Status:
 		_again = true
 		return await finished
 	_begin()
+	var status := await _run()
+	_end(status)
+	return status
+
+
+## 只上传这台的自动存档，不取清单。切到后台时画面随即停住，第一个请求要当场送出。
+func push_autos() -> void:
+	if _busy:
+		_again = true
+		return
+	var waiting := not _retry.is_stopped() # 三个档位还有没传完的，之后仍要重试。
+	_begin()
+	_again = false
+	var status := Status.SYNCED
+	for name in autos.own_names():
+		var bytes := autos.read_bytes(name)
+		var sha: String = _auto_base.get(name, "")
+		if bytes.is_empty() or blob_sha(bytes) == sha:
+			continue
+		var code := await _push_auto(name, bytes, sha)
+		if code == 409:
+			_again = true # 云端不是上次那份，改走完整比对。
+		else:
+			status = maxi(status, code) as Status
+	if _again:
+		status = await _run()
+	elif waiting:
+		status = maxi(status, Status.OFFLINE) as Status
+	_end(status)
+
+
+func _run() -> Status:
 	var status := Status.SYNCED
 	var clashes := 0
 	while true:
@@ -98,7 +139,6 @@ func sync(importing: bool) -> Status:
 			break
 		if clash and is_inside_tree():
 			await get_tree().create_timer(CLASH_DELAY).timeout
-	_end(status)
 	return status
 
 
@@ -112,10 +152,8 @@ func resolve(slot: int, use_cloud: bool) -> bool:
 	_begin()
 	var local := FileAccess.get_file_as_bytes(records.record_path(slot))
 	var loser := local if use_cloud else conflict.bytes
-	var stamp := Time.get_datetime_string_from_system(true).replace(":", "").replace("-", "")
 	var done := false
-	var saved := await _put("backup/journey-%d-%s-%s.json" % [slot, stamp, blob_sha(loser).left(8)],
-			loser, "", "备份存档 %d" % slot)
+	var saved := await _back_up("journey-%d" % slot, loser, "备份存档 %d" % slot)
 	if saved == 201:
 		if use_cloud:
 			done = _import(slot, conflict.bytes, conflict.sha, conflict.local_sha)
@@ -176,12 +214,75 @@ func _pass() -> Array:
 			remote[str(entry.get("name", ""))] = str(entry.get("sha", ""))
 	var status := Status.SYNCED
 	var clash := false
+	var codes: Array[int] = []
 	for slot in range(1, RecordRules.UI_SLOT_COUNT + 1):
-		var code := await _sync_slot(slot, remote.get(_name(slot), ""))
+		codes.append(await _sync_slot(slot, remote.get(_name(slot), "")))
+	for name in autos.own_names():
+		codes.append(await _sync_own_auto(name, remote.get(name, "")))
+	if _importing:
+		for name: String in remote:
+			if AutoRecords.is_name(name) and name not in autos.own_names():
+				codes.append(await _fetch_auto(name, remote[name]))
+	for code in codes:
 		clash = clash or code == 409
 		if code != 409:
 			status = maxi(status, code) as Status
 	return [status, clash]
+
+
+func _sync_own_auto(name: String, remote: String) -> int:
+	var bytes := autos.read_bytes(name)
+	var local := blob_sha(bytes) if not bytes.is_empty() else ""
+	var base: String = _auto_base.get(name, "")
+	if local == remote:
+		_remember_auto(name, local)
+		return Status.SYNCED
+	if local == base or local.is_empty():
+		# 重新安装，或同一种设备有两台。
+		return await _fetch_auto(name, remote) if _importing and not remote.is_empty() else Status.SYNCED
+	if remote != base and not remote.is_empty():
+		var reply: Array = await transport.call(HTTPClient.METHOD_GET, name, "")
+		if reply[0] != 200:
+			return Status.OFFLINE
+		if await _back_up(name.get_basename(), reply[1], "备份自动存档") != 201:
+			return Status.OFFLINE
+	return await _push_auto(name, bytes, remote)
+
+
+## 别台的自动存档只读，直接换成云端那份。清单慢半拍时可能是旧的，不倒退。
+func _fetch_auto(name: String, remote: String) -> int:
+	var bytes := autos.read_bytes(name)
+	if not bytes.is_empty() and blob_sha(bytes) == remote:
+		return Status.SYNCED
+	var reply: Array = await transport.call(HTTPClient.METHOD_GET, name, "")
+	if reply[0] != 200:
+		return Status.OFFLINE
+	if blob_sha(reply[1]) != remote:
+		return 409
+	var state = SaveStore.decode(reply[1])
+	if state == null:
+		push_warning("The cloud record %s cannot be read by this version." % name)
+		return Status.SYNCED
+	var known = SaveStore.decode(bytes) if not bytes.is_empty() else null
+	if known != null and known.saved_at_unix > state.saved_at_unix:
+		return Status.SYNCED
+	if not autos.store(name, reply[1]):
+		return Status.OFFLINE
+	if name in autos.own_names():
+		_remember_auto(name, remote)
+	return Status.SYNCED
+
+
+func _push_auto(name: String, bytes: PackedByteArray, remote: String) -> int:
+	var code := await _put(name, bytes, remote, "自动存档")
+	if code == 200 or code == 201:
+		_remember_auto(name, blob_sha(bytes))
+	return _outcome(code)
+
+
+func _back_up(name: String, bytes: PackedByteArray, message: String) -> int:
+	var stamp := Time.get_datetime_string_from_system(true).replace(":", "").replace("-", "")
+	return await _put("backup/%s-%s-%s.json" % [name, stamp, blob_sha(bytes).left(8)], bytes, "", message)
 
 
 ## 返回 Status，或以 409 表示云端版本已变，需要重新比对。
@@ -241,9 +342,14 @@ func _push(slot: int, local: String, remote: String) -> int:
 		var bytes := FileAccess.get_file_as_bytes(records.record_path(slot))
 		local = blob_sha(bytes)
 		code = await _put(_name(slot), bytes, remote, "存档 %d" % slot)
+	if code == 200 or code == 201:
+		_remember(slot, local)
+	return _outcome(code)
+
+
+static func _outcome(code: int) -> int:
 	match code:
 		200, 201:
-			_remember(slot, local)
 			return Status.SYNCED
 		409, 422:
 			return 409
@@ -289,24 +395,38 @@ func _read_state() -> void:
 		return
 	for slot in range(1, RecordRules.UI_SLOT_COUNT + 1):
 		_base[slot] = str(saved["slots"].get(str(slot), ""))
+	if saved.get("autos") is Dictionary: # 旧版写的文件没有这一项。
+		for name in autos.own_names():
+			_auto_base[name] = str(saved["autos"].get(name, ""))
 
 
 func _remember(slot: int, sha: String) -> void:
 	if _base.get(slot, "") == sha:
 		return
 	_base[slot] = sha
+	_write_state()
+
+
+func _remember_auto(name: String, sha: String) -> void:
+	if _auto_base.get(name, "") != sha:
+		_auto_base[name] = sha
+		_write_state()
+
+
+func _write_state() -> void:
 	var slots := {}
 	for key in _base:
 		slots[str(key)] = _base[key]
 	var temporary := _state_path() + ".writing"
 	if SaveFiles.ensure_directory(records.directory_path) and SaveFiles.write_bytes(temporary,
-			JSON.stringify({"repository": _repository, "slots": slots}, "    ").to_utf8_buffer()):
+			JSON.stringify({"repository": _repository, "slots": slots, "autos": _auto_base}, "    ").to_utf8_buffer()):
 		SaveFiles.replace(temporary, _state_path())
 
 
 func _github(method: int, path: String, body: String) -> Array:
 	var http := HTTPRequest.new()
 	http.timeout = TIMEOUT
+	http.use_threads = true # 加密连线较重，不占用画面。切到后台后也能送完。
 	add_child(http)
 	var headers := PackedStringArray(["Authorization: Bearer " + _token, "User-Agent: TunShiTianDi",
 		"X-GitHub-Api-Version: 2022-11-28", "Cache-Control: no-cache", "Accept: application/vnd.github"
