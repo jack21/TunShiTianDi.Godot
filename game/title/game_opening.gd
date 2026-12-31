@@ -37,8 +37,11 @@ static func restart_title(app) -> void:
 	enter_main_menu(app)
 
 
-## 从行军菜单回到主界面，不写入存档。
+## 从行军菜单回到主界面，不写入三个档位。
 static func return_from_field(app) -> void:
+	if app.auto_save != null:
+		app.auto_save.save_now(true)
+		app.auto_save.upload()
 	app.input_menu = null
 	app.field_overview_menu = null
 	app.field_item_list = Callable()

@@ -79,7 +79,7 @@ static func show(app, selection := 0) -> void:
 		Link.new("画面设置", display, _show_display.bind(app)),
 		Link.new("游戏辅助", "遇敌、经验、金钱、兵粮、穿墙", _show_assists.bind(app)),
 		Link.new("按键映射", mapping, _show_mapping.bind(app)),
-		Link.new("返回标题界面", "未保存的进度会丢失", GameOpening.return_from_field.bind(app)),
+		Link.new("返回标题界面", "未保存的进度会丢失" if app.auto_save == null else "目前的进度会自动存档", GameOpening.return_from_field.bind(app)),
 	]
 	var back := GameMenus.show_commands.bind(app, GameMenus.FieldCommand.SETTINGS)
 	GameMenus.show_field_utility_menu(app, "设置", entries, back, GameMenus.FieldCommand.SETTINGS)

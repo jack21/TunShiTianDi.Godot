@@ -88,14 +88,20 @@ static func draw_original_records(app, target) -> void:
 
 
 static func _slots(app, heading: String, preferred: int, choose: Callable, back: Callable,
-		listing: RecordStore.SlotList = null) -> void:
+		listing: RecordStore.SlotList = null, autos: Array[AutoRecords.Entry] = []) -> void:
 	var panel := RecordPanel.new(heading, back)
 	if listing == null:
 		listing = record_directory(app).list_slots()
 	var latest := -1
-	for info in listing.slots:
-		var slot := info.slot
-		panel.slots.append(RecordPanel.snapshot(app.database, info))
+	var rows := listing.slots.duplicate()
+	var labels := rows.map(func(info): return "存档 %d" % info.slot)
+	for entry in autos:
+		entry.info.slot = rows.size() + 1
+		rows.append(entry.info)
+		labels.append(entry.label)
+	for info in rows:
+		var slot: int = info.slot
+		panel.slots.append(RecordPanel.snapshot(app.database, info, labels[slot - 1]))
 		if preferred <= 0 and info.can_start and info.saved_at > latest:
 			latest = info.saved_at
 			panel.selection = slot - 1
@@ -104,8 +110,8 @@ static func _slots(app, heading: String, preferred: int, choose: Callable, back:
 				record_storage_error(app, info.error, func(): _slots(app, heading, slot, choose, back))
 			else:
 				choose.call(slot, info.kind)
-		panel.entries.append(MenuEntry.new("存档 %d" % slot, pick))
-	if RecordRules.is_ui_slot(preferred):
+		panel.entries.append(MenuEntry.new(labels[slot - 1], pick))
+	if preferred >= 1 and preferred <= rows.size():
 		panel.selection = preferred - 1
 	_present(app, panel)
 
@@ -148,8 +154,19 @@ static func show_load(app, preferred: int = 0) -> void:
 
 static func _load_slots(app, preferred: int, back: Callable) -> void:
 	var from_title: bool = app.records_active
+	var autos: Array[AutoRecords.Entry] = []
+	if _auto(app) != null:
+		autos = _auto(app).entries()
 	var choose := func(slot: int, kind: int) -> void:
-		if not from_title:
+		if slot > RecordRules.UI_SLOT_COUNT:
+			var entry := autos[slot - RecordRules.UI_SLOT_COUNT - 1]
+			var resume := func(): GameMenus.load_auto_record(app, entry)
+			if from_title:
+				resume.call()
+			else:
+				_dialog(app, "读取%s存档？\n未保存的进度将丢失。" % entry.label,
+						func(): show_load(app, slot), "读取", resume)
+		elif not from_title:
 			# 行军中只允许恢复已有进度，旧版空白记录不能触发新游戏。
 			if kind != Kind.STARTED:
 				return
@@ -161,12 +178,16 @@ static func _load_slots(app, preferred: int, back: Callable) -> void:
 			# 旧版可以先建空白记录，继续此类存档仍然进入开场。
 			app.active_slot = slot
 			start_original_record_new_game(app)
-	_slots(app, "读取存档", preferred, choose, back)
+	_slots(app, "读取存档", preferred, choose, back, null, autos)
 
 
 ## 测试和试玩会换掉存档目录，这时不能碰云端。
 static func _cloud(app) -> CloudSaves:
 	return app.cloud if app.cloud != null and app.cloud.records == record_directory(app) else null
+
+
+static func _auto(app) -> AutoSave:
+	return app.auto_save if app.auto_save != null and app.auto_save.is_active() else null
 
 
 static func _push_changes(app) -> void:
@@ -278,6 +299,8 @@ static func _save_slots(app, preferred: int, back: Callable, completed: Callable
 				record_storage_error(app, result[1], retry)
 				return
 			app.active_slot = slot
+			if _auto(app) != null:
+				_auto(app).mark_saved()
 			app.audio_player.effect(SoundRules.effect(SoundRules.SoundCue.RECORD_SAVED))
 			# 成功提示下方立即显示刚写入的快照，不能继续显示被覆盖的队伍。
 			app.menu.slots[slot - 1] = RecordPanel.snapshot(app.database, record_directory(app).get_slot(slot))

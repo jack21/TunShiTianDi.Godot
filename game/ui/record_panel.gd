@@ -1,9 +1,10 @@
 class_name RecordPanel
 extends MenuPanel
-## 三个档位共用同一页。只在翻页或完成写入时取一次快照，绘制时不读盘。
+## 三个档位共用同一页，读档时后面接着各台的自动存档，一次显示三行。只在翻页或完成写入时取一次快照，绘制时不读盘。
 
 const ROW_HEIGHT := 69
 const MAX_WIDTH := 352
+const VISIBLE_ROWS := 3
 const HIGHLIGHT := Color8(75, 59, 34, 210)
 const RULE := Color8(163, 147, 118, 148)
 const DIM := Color8(0, 0, 0, 148)
@@ -55,8 +56,8 @@ static func location(database, state) -> String:
 	return "室内" if state.place < 6 else ""
 
 
-static func snapshot(database, info) -> Dictionary:
-	var row := {"slot": info.slot, "kind": info.kind, "empty_text": "存档为空"}
+static func snapshot(database, info, label := "") -> Dictionary:
+	var row := {"slot": info.slot, "label": label if not label.is_empty() else "存档 %d" % info.slot, "kind": info.kind, "empty_text": "存档为空"}
 	match info.kind:
 		RecordRules.RecordSlotKind.UNREADABLE:
 			row.empty_text = "无法读取，原文件已保留"
@@ -102,11 +103,15 @@ func _draw_slots(screen, art: RomArt) -> void:
 	UiSkin.frame(screen, Rect2i(left, 3, w, 234))
 	var accent := RpgPanelStyle.accent
 	_text(screen, title, left, 7, w, 15, 11, accent, HORIZONTAL_ALIGNMENT_CENTER)
-	for sign_x in [left + 14, 170]:
-		screen.fill(sign_x, 14, (w >> 1) - 56, 1, RULE)
+	var more := slots.size() > VISIBLE_ROWS
+	screen.fill(left + 14, 14, (w >> 1) - 56, 1, RULE)
+	screen.fill(170, 14, (w >> 1) - (74 if more else 56), 1, RULE)
 	var chosen := focus_slot if focus_slot > 0 else selection + 1
-	for i in slots.size():
-		var row: Dictionary = slots[i]
+	var first := clampi(chosen - 2, 0, maxi(0, slots.size() - VISIBLE_ROWS))
+	if more:
+		_draw_arrows(screen, left + w - 30, first > 0, first + VISIBLE_ROWS < slots.size())
+	for i in mini(slots.size(), VISIBLE_ROWS):
+		var row: Dictionary = slots[first + i]
 		var top := 23 + i * ROW_HEIGHT
 		var selected: bool = int(row.slot) == chosen
 		if selected:
@@ -118,15 +123,24 @@ func _draw_slots(screen, art: RomArt) -> void:
 		var x0 := left + 20
 		var span := w - 31
 		if row.kind != RecordRules.RecordSlotKind.STARTED:
-			_text(screen, "存档 %d" % row.slot, x0, top + 24, 44, 18, 10, ink)
+			_text(screen, row.label, x0, top + 24, 44, 18, 10, ink)
 			_text(screen, row.empty_text, x0 + 45, top + 24, span - 52, 18, 10, UiSkin.muted, HORIZONTAL_ALIGNMENT_CENTER)
 			continue
-		_text(screen, "存档 %d" % row.slot, x0, top, 40, 14, 10, ink)
+		_text(screen, row.label, x0, top, 43, 14, 10, ink)
 		_text(screen, "等级 %d" % row.level, x0 + 44, top, 43, 14, 9)
 		_text(screen, row.location, x0 + 89, top, span - 170, 14, 9, UiSkin.muted)
 		_text(screen, row.date, x0 + span - 85, top, 85, 14, 9, UiSkin.muted, HORIZONTAL_ALIGNMENT_RIGHT)
 		_draw_party(screen, art, row.party, x0, top, span)
 		_draw_values(screen, row.values, x0, top + 53, span)
+
+
+## 还有更多存档时，标题右侧的箭头指出方向。
+static func _draw_arrows(screen, x0: int, up: bool, down: bool) -> void:
+	for i in 4:
+		if up:
+			screen.fill(x0 + 3 - i, 12 + i, 1 + 2 * i, 1, RpgPanelStyle.accent)
+		if down:
+			screen.fill(x0 + 9 + i, 12 + i, 7 - 2 * i, 1, RpgPanelStyle.accent)
 
 
 static func _draw_party(screen, art: RomArt, members: Array, left: int, top: int, span: int) -> void:
